@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sentinel - fault-isolated infusion control on QNX</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div>
+        <h1>Sentinel</h1>
+        <p class="sub">Fault-isolated infusion controller · QNX 8.0</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <div class="seg" role="group" aria-label="Architecture">
+        <button type="button" data-cmd="mode isolated" id="mode-isolated">Isolated</button>
+        <button type="button" data-cmd="mode monolithic" id="mode-monolithic">Monolithic</button>
+      </div>
+      <span class="link" id="link"><span class="dot"></span><span id="link-text">connecting…</span></span>
+    </div>
+  </header>
+
+  <div class="replay-banner" id="replay-banner" hidden>Replay of a recorded session on QNX 8.0 · controls disabled</div>
+
+  <div class="alarm" id="alarm" role="alert" hidden>
+    <span class="alarm-icon" aria-hidden="true">!</span>
+    <div><strong>ALARM</strong> <span id="alarm-text"></span></div>
+    <button type="button" data-cmd="ack" class="btn btn-light">Acknowledge</button>
+  </div>
+
+  <main>
+    <section class="tiles" aria-label="Key indicators">
+      <div class="tile" id="tile-state">
+        <div class="tile-label">Control state</div>
+        <div class="tile-value status" id="v-state"><span class="status-icon"></span><span class="status-text">-</span></div>
+        <div class="tile-foot" id="v-sensor">sensor -</div>
+      </div>
+      <div class="tile">
+        <div class="tile-label">Patient flow</div>
+        <div class="tile-value"><span id="v-flow">-</span><small> mL/h</small></div>
+        <div class="tile-foot">prescribed <span id="v-sp">-</span> mL/h</div>
+      </div>
+      <div class="tile">
+        <div class="tile-label">Dose accuracy</div>
+        <div class="tile-value"><span id="v-dose">-</span><small> %</small></div>
+        <div class="tile-foot"><span id="v-deliv">-</span> of <span id="v-presc">-</span> mL delivered</div>
+      </div>
+      <div class="tile">
+        <div class="tile-label">Therapy interruption</div>
+        <div class="tile-value"><span id="v-intr">-</span><small> s</small></div>
+        <div class="tile-foot">patient flow &lt; 50 % of prescription</div>
+      </div>
+      <div class="tile">
+        <div class="tile-label">Deadline misses</div>
+        <div class="tile-value"><span id="v-miss">-</span></div>
+        <div class="tile-foot">of <span id="v-cycles">-</span> cycles at 100 Hz</div>
+      </div>
+      <div class="tile">
+        <div class="tile-label">Worst wake-up latency</div>
+        <div class="tile-value"><span id="v-lat">-</span><small> µs</small></div>
+        <div class="tile-foot">last <span id="v-latlast">-</span> µs · see note below</div>
+      </div>
+    </section>
+
+    <section class="grid">
+      <div class="card chart-card">
+        <div class="card-head">
+          <h2>Flow, last 30 seconds</h2>
+          <div class="legend" id="legend">
+            <span><i class="sw sw-presc"></i>Prescribed</span>
+            <span><i class="sw sw-true"></i>Patient (ground truth)</span>
+            <span><i class="sw sw-meas"></i>Sensor reading</span>
+            <span><i class="sw sw-band-warn"></i>Degraded</span>
+            <span><i class="sw sw-band-crit"></i>No control</span>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart" role="img" aria-label="Flow over time: prescribed, patient and sensor"></canvas>
+          <div class="tooltip" id="tooltip" hidden></div>
+        </div>
+        <details class="table-view">
+          <summary>Show latest values as a table</summary>
+          <table id="flow-table"><thead><tr><th>t (s)</th><th>Prescribed</th><th>Patient</th><th>Sensor</th><th>State</th></tr></thead><tbody></tbody></table>
+        </details>
+      </div>
+
+      <div class="card controls">
+        <h2>Therapy</h2>
+        <form id="therapy-form" class="row" autocomplete="off">
+          <label for="rate">Rate</label>
+          <input id="rate" type="number" min="1" max="400" step="0.1" value="120" required>
+          <span class="unit">mL/h</span>
+          <button type="submit" class="btn btn-primary" id="btn-start">Start</button>
+          <button type="button" class="btn" id="btn-rate">Set rate</button>
+          <button type="button" class="btn" data-cmd="stop">Stop</button>
+        </form>
+        <p class="form-error" id="form-error" hidden></p>
+
+        <h2>Inject a fault</h2>
+        <div class="fault-group">
+          <div class="fault-title">Flow-sensor driver</div>
+          <div class="btns">
+            <button type="button" class="btn btn-fault" data-cmd="fault sensor crash" title="Driver dereferences NULL: real SIGSEGV">Crash</button>
+            <button type="button" class="btn btn-fault" data-cmd="fault sensor hang" title="Driver stops replying">Hang</button>
+            <button type="button" class="btn btn-fault" data-cmd="fault sensor stuck" title="Reading freezes">Stuck</button>
+            <button type="button" class="btn btn-fault" data-cmd="fault sensor noise" title="6 % of samples spike">Noise</button>
+            <button type="button" class="btn" data-cmd="fault sensor clear">Clear</button>
+          </div>
+        </div>
+        <div class="fault-group">
+          <div class="fault-title">Pump-motor driver</div>
+          <div class="btns"><button type="button" class="btn btn-fault" data-cmd="fault pump crash">Crash</button></div>
+        </div>
+        <div class="fault-group">
+          <div class="fault-title">Control loop</div>
+          <div class="btns">
+            <button type="button" class="btn btn-fault" data-cmd="fault controller crash">Crash</button>
+            <button type="button" class="btn btn-fault" data-cmd="fault controller freeze" title="SIGSTOP: process stops running">Freeze</button>
+          </div>
+        </div>
+        <div class="fault-group">
+          <div class="fault-title">Scheduling</div>
+          <div class="btns">
+            <button type="button" class="btn btn-fault" data-cmd="hog on 15" id="btn-hog">CPU load 15 s</button>
+            <button type="button" class="btn" data-cmd="hog off">Stop load</button>
+            <button type="button" class="btn" id="btn-pi">Priority inheritance: on</button>
+          </div>
+        </div>
+        <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Components</h2><span class="hint" id="arch-hint"></span></div>
+        <table class="procs">
+          <thead><tr><th>Process</th><th>PID</th><th>Priority</th><th>State</th><th>Restarts</th><th>Last recovery</th></tr></thead>
+          <tbody id="procs"></tbody>
+        </table>
+        <div class="sysline" id="sysline"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Event log</h2></div>
+        <ol class="events" id="events"></ol>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Control-loop wake-up latency</h2><span class="hint">all cycles since boot</span></div>
+        <div class="hist" id="hist"></div>
+        <p class="note">Measured with the kernel's monotonic clock on the target. Under QEMU, latency includes
+          virtualisation jitter and is not a hard-real-time figure; deadline misses are the meaningful count.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">Sentinel is a research and demonstration reference design, not a medical device.</footer>
+  <script src="app.js"></script>
+</body>
+</html>

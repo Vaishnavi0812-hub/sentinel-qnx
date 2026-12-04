@@ -1,0 +1,4 @@
+target/build/
+*.jsonl
+node_modules/
+.env
